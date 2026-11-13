@@ -437,6 +437,37 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
 .toast-action:hover{background:rgba(255,255,255,.14)}
 @media(max-width:768px){.project-dropdown{max-height:38vh}}
 
+/* ===== v2.5.1 · PC 双栏工作台（≥1024px 生效，移动端保持原布局）===== */
+.pc-grid,.pc-col-main,.pc-col-side{display:contents}
+.pc-only{display:none}
+.po-card{background:var(--bg-card-solid);border:0.5px solid var(--border-light);border-radius:14px;padding:12px 14px;margin-bottom:8px;cursor:pointer;transition:all .2s}
+.po-card:hover{box-shadow:var(--shadow-sm);border-color:var(--border-medium)}
+@media(min-width:1024px){
+  .container{max-width:1200px}
+  .pc-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:stretch}
+  .pc-col-main,.pc-col-side{display:flex;flex-direction:column;min-width:0}
+  .pc-only{display:block}
+  .section-scroll{max-height:max(380px,calc(100vh - 320px))}
+  .btn{min-height:38px}
+  .flash-input{padding:10px 14px}
+  .flash-zone-chips{margin-top:8px}
+  .section{padding:18px 22px}
+  #todaySection,#todoSection{flex:1;display:flex;flex-direction:column}
+  #todaySection .section-scroll,#todoSection .section-scroll{flex:1;min-height:220px}
+  .section-scroll>.empty-state{margin:auto 0}
+}
+@media(min-width:1500px){
+  .container{max-width:1320px}
+}
+
+/* ===== v2.5.1c · 常驻项目模块 ===== */
+#projectPanel{scroll-margin-top:16px}
+#projectPanel h2{margin-bottom:12px}
+#projectList{max-height:min(520px,58vh);overflow-y:auto;padding-right:2px}
+#projectList::-webkit-scrollbar{width:4px}
+#projectList::-webkit-scrollbar-thumb{background:var(--border-medium);border-radius:4px}
+#projectPanel .proj-card{box-shadow:none}
+#projectPanel .proj-card:hover{box-shadow:var(--shadow-sm)}
 </style>
 </head>
 <body>
@@ -453,7 +484,7 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
       </div>
     </div>
     <div class="header-actions">
-      <button class="btn btn-sm" onclick="openProjectModal()" title="项目视图">
+      <button class="btn btn-sm" onclick="openProjectModal()" title="定位到项目模块">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
         <span class="btn-text">项目</span>
       </button>
@@ -493,6 +524,8 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
     </button>
   </div>
 
+  <div class="pc-grid">
+    <div class="pc-col-main">
   <!--闪念速记 -->
   <div class="flash-input-card">
     <h2>
@@ -534,7 +567,7 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
   </div>
 
   <!-- 今日聚焦 -->
-  <div class="section">
+  <div class="section" id="todaySection">
     <h2>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       今天要处理
@@ -551,8 +584,23 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
     <div id="anytimeList" class="section-scroll"></div>
   </div>
 
+    </div>
+    <div class="pc-col-side">
+      <div class="section" id="projectPanel">
+        <h2>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+          项目视图
+          <button class="btn btn-sm" style="margin-left:auto" onclick="openNewProject()">+ 新建项目</button>
+        </h2>
+        <div class="proj-tabs">
+          <button class="proj-tab active" id="projTabActive" onclick="switchProjectTab('active')">进行中 <span id="projActiveCount"></span></button>
+          <button class="proj-tab" id="projTabArchived" onclick="switchProjectTab('archived')">已归档 <span id="projArchivedCount"></span></button>
+        </div>
+        <div id="projectList"></div>
+        <div style="font-size:11px;color:var(--text-tertiary);margin-top:10px">点卡片展开待办并可直接勾选完成 · 进度实时更新</div>
+      </div>
   <!-- 待办整理 -->
-  <div class="section">
+  <div class="section" id="todoSection">
     <h2>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
       待办整理
@@ -568,6 +616,9 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
       <button class="tab-item" data-tab="done" onclick="switchTab('done')">已完成<span class="tab-count" id="tabDoneCount"></span></button>
     </div>
     <div id="todoListContainer" class="section-scroll"></div>
+  </div>
+
+    </div>
   </div>
 
   <!-- 每日完成统计 -->
@@ -724,26 +775,6 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
   </div>
 </div>
 
-
-<!-- 项目视图 -->
-<div class="modal-overlay" id="projectModal">
-  <div class="modal modal-wide">
-    <div class="modal-head">
-      <h3>项目视图</h3>
-      <button class="btn btn-sm" onclick="closeProjectModal()">关闭</button>
-    </div>
-    <p class="modal-sub">按项目聚拢待办 · 进度 = 已完成 / 总数 · 点卡片展开</p>
-    <div class="proj-tabs">
-      <button class="proj-tab active" id="projTabActive" onclick="switchProjectTab('active')">进行中 <span id="projActiveCount"></span></button>
-      <button class="proj-tab" id="projTabArchived" onclick="switchProjectTab('archived')">已归档 <span id="projArchivedCount"></span></button>
-    </div>
-    <div id="projectList"></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:10px;flex-wrap:wrap">
-      <span style="font-size:12px;color:var(--text-tertiary)">点待办可直接勾选完成，进度实时更新</span>
-      <button class="btn btn-sm btn-primary" onclick="openNewProject()">+ 新建项目</button>
-    </div>
-  </div>
-</div>
 
 <!-- 新建项目 -->
 <div class="modal-overlay" id="newProjectModal">
@@ -1641,9 +1672,11 @@ function projectStats(pid){
 function openProjectModal(pid){
   if(pid){expandedProject=pid;projectTab='active';}
   renderProjectModal();
-  document.getElementById('projectModal').classList.add('show');
+  const panel=document.getElementById('projectPanel');
+  if(panel&&panel.scrollIntoView)panel.scrollIntoView({behavior:'smooth',block:'start'});
 }
-function closeProjectModal(){document.getElementById('projectModal').classList.remove('show');}
+// 项目视图已改为页面常驻模块，保留空实现兼容旧调用
+function closeProjectModal(){}
 function switchProjectTab(t){projectTab=t;expandedProject=null;renderProjectModal();}
 function toggleProjectExpand(id){expandedProject=expandedProject===id?null:id;renderProjectModal();}
 function renderProjectModal(){
@@ -1655,7 +1688,7 @@ function renderProjectModal(){
   document.getElementById('projTabArchived').classList.toggle('active',projectTab==='archived');
   const box=document.getElementById('projectList');
   if(!list.length){
-    box.innerHTML='<div class="empty-state" style="padding:32px 20px">暂无'+(projectTab==='active'?'进行中':'已归档')+'项目<br><span style="font-size:12px">点右下角「新建项目」开始聚拢待办</span></div>';
+    box.innerHTML='<div class="empty-state" style="padding:32px 20px">暂无'+(projectTab==='active'?'进行中':'已归档')+'项目<br><span style="font-size:12px">点模块右上角「+ 新建项目」开始聚拢待办</span></div>';
     return;
   }
   box.innerHTML=list.map(p=>{
@@ -2077,8 +2110,7 @@ function saveEdit(){
 //===== 渲染 =====
 function render(){
   renderWelcome();renderToday();renderAnytime();renderTodoList();updateBadges();renderDailyStats();checkInboxGuide();
-  const pm=document.getElementById('projectModal');
-  if(pm&&pm.classList.contains('show'))renderProjectModal();
+  renderProjectModal();
 }
 
 function renderToday(){
@@ -2622,19 +2654,18 @@ const flashInput=document.getElementById('flashInput');
 flashInput.addEventListener('keydown',handleFlashKey);
 if(window.innerWidth>768)flashInput.focus();
 
-['editModal','confirmModal','settingsModal','overviewModal','projectModal','newProjectModal'].forEach(id=>{
+['editModal','confirmModal','settingsModal','overviewModal','newProjectModal'].forEach(id=>{
   document.getElementById(id).addEventListener('click',(e)=>{
     if(e.target.classList.contains('modal-overlay')){
       if(id==='editModal')closeModal();
       else if(id==='confirmModal')closeConfirm();
       else if(id==='overviewModal')closeOverview();
-      else if(id==='projectModal')closeProjectModal();
       else if(id==='newProjectModal')closeNewProject();
       else closeSettings();
     }
   });
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeProjectModal();closeNewProject();}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeNewProject();}});
 
 // 页面切回时自动同步
 document.addEventListener('visibilitychange',()=>{
