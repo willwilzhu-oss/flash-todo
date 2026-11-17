@@ -468,6 +468,15 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
 #projectList::-webkit-scrollbar-thumb{background:var(--border-medium);border-radius:4px}
 #projectPanel .proj-card{box-shadow:none}
 #projectPanel .proj-card:hover{box-shadow:var(--shadow-sm)}
+
+/* ===== v2.5.2 · 项目管理增强 ===== */
+.proj-desc{font-size:12px;color:var(--text-tertiary);line-height:1.55;margin:6px 0 2px;white-space:pre-wrap;word-break:break-word}
+.proj-overdue{color:#ef4444;font-weight:500}
+.proj-batch-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:0.5px dashed var(--border-light)}
+.proj-checkbox{width:16px;height:16px;accent-color:var(--primary);cursor:pointer;vertical-align:middle}
+.proj-icon-btn{background:transparent;border:none;color:var(--text-tertiary);cursor:pointer;font-size:15px;line-height:1;padding:3px 5px;border-radius:6px}
+.proj-icon-btn:hover{background:var(--primary-light);color:var(--primary)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -591,6 +600,7 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
           项目视图
           <button class="btn btn-sm" style="margin-left:auto" onclick="openNewProject()">+ 新建项目</button>
+          <button class="btn btn-sm" id="projBatchBtn" style="margin-left:6px" onclick="toggleBatchMode()">批量</button>
         </h2>
         <div class="proj-tabs">
           <button class="proj-tab active" id="projTabActive" onclick="switchProjectTab('active')">进行中 <span id="projActiveCount"></span></button>
@@ -779,11 +789,11 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
 <!-- 新建项目 -->
 <div class="modal-overlay" id="newProjectModal">
   <div class="modal">
-    <h3>新建项目</h3>
+    <h3 id="projectEditorTitle">新建项目</h3>
     <p class="modal-sub">项目有生命周期，完成后可归档</p>
     <div class="form-group">
       <label class="form-label">项目名称</label>
-      <input type="text" class="form-input" id="npName" placeholder="如：Q4 合同回款核对">
+      <input type="text" class="form-input" id="npName" placeholder="如：Q4 合同回款核对" maxlength="40">
     </div>
     <div class="form-group">
       <label class="form-label">目标日期（可选）</label>
@@ -793,9 +803,14 @@ h2{font-size:15px;font-weight:500;color:var(--text-secondary);margin-bottom:14px
       <label class="form-label">标识色</label>
       <div class="color-row" id="npColors"></div>
     </div>
+    <div class="form-group">
+      <label class="form-label">项目描述（可选）</label>
+      <textarea class="form-input" id="npDesc" rows="3" placeholder="项目目标、背景、关键交付..." style="font-size:14px;resize:vertical"></textarea>
+    </div>
     <div class="modal-actions">
+      <button class="btn btn-sm btn-danger" id="npDeleteBtn" style="margin-right:auto;display:none" onclick="deleteProject(editingProjectId)">删除项目</button>
       <button class="btn" onclick="closeNewProject()">取消</button>
-      <button class="btn btn-primary" onclick="createProject()">创建</button>
+      <button class="btn btn-primary" onclick="saveProject()">保存</button>
     </div>
   </div>
 </div>
@@ -852,6 +867,9 @@ let projects = [];
 let expandedProject = null;
 let projectTab = 'active';
 let npColor = PROJECT_COLORS[0];
+let editingProjectId = '';
+let batchMode = false;
+let selectedProjects = new Set();
 // v2.5 速记状态
 let flashProjectId = '';
 let ddOpen = false, ddIndex = 0, ddItems = [], ddKeyword = '';
@@ -881,6 +899,13 @@ function loadData(){
     const p = localStorage.getItem(PROJECTS_KEY);
     projects = p ? JSON.parse(p) : [];
     if(!Array.isArray(projects)) projects = [];
+    // 兼容旧数据：补齐项目排序与描述字段
+    let needProjectFix=false;
+    projects.forEach((p,i)=>{
+      if(typeof p.sortOrder!=='number'){p.sortOrder=i;needProjectFix=true;}
+      if(typeof p.description!=='string'){p.description='';needProjectFix=true;}
+    });
+    if(needProjectFix) localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
   }catch(e){projects = [];}
   loadRemindConfig();
 }
@@ -1662,15 +1687,23 @@ function projectChipHtml(item){
   return `<span class="project-chip" style="color:${c};border-color:${c};background:transparent" onclick="openProjectModal('${item.projectId}')" title="查看项目">${esc(p.name)}</span>`;
 }
 function projectStats(pid){
-  const list=todos.filter(t=>t.projectId===pid&&!t.deleted);
+  // 循环实例（recurringParentId 非空）不计入进度，避免每生成一期就稀释百分比；
+  // 循环父任务本身作为「一件事」计 1 项。
+  const list=todos.filter(t=>t.projectId===pid&&!t.deleted&&!t.recurringParentId);
   const done=list.filter(t=>t.status==='done').length;
   const pct=list.length?Math.round(done/list.length*100):0;
   const dates=list.filter(t=>t.status!=='done'&&t.dueDate).map(t=>t.dueDate).sort();
   const loops=list.filter(t=>t.recurring).length;
-  return {total:list.length,done,pct,remaining:list.length-done,soon:dates[0]||'',loops,target:(projects.find(p=>p.id===pid)||{}).targetDate||''};
+  const target=(projects.find(p=>p.id===pid)||{}).targetDate||'';
+  const overdue=!!target && target<getToday() && done<list.length;
+  return {total:list.length,done,pct,remaining:list.length-done,soon:dates[0]||'',loops,target,overdue};
 }
 function openProjectModal(pid){
-  if(pid){expandedProject=pid;projectTab='active';}
+  if(pid){
+    const p=projects.find(x=>x.id===pid);
+    expandedProject=pid;
+    projectTab=(p&&p.status==='archived')?'archived':'active';
+  }
   renderProjectModal();
   const panel=document.getElementById('projectPanel');
   if(panel&&panel.scrollIntoView)panel.scrollIntoView({behavior:'smooth',block:'start'});
@@ -1680,61 +1713,164 @@ function closeProjectModal(){}
 function switchProjectTab(t){projectTab=t;expandedProject=null;renderProjectModal();}
 function toggleProjectExpand(id){expandedProject=expandedProject===id?null:id;renderProjectModal();}
 function renderProjectModal(){
-  const list=projects.filter(p=>!p.deleted&&p.status===projectTab);
   const a=document.getElementById('projActiveCount'),b=document.getElementById('projArchivedCount');
   if(a)a.textContent='('+projects.filter(p=>!p.deleted&&p.status==='active').length+')';
   if(b)b.textContent='('+projects.filter(p=>!p.deleted&&p.status==='archived').length+')';
   document.getElementById('projTabActive').classList.toggle('active',projectTab==='active');
   document.getElementById('projTabArchived').classList.toggle('active',projectTab==='archived');
   const box=document.getElementById('projectList');
+  if(!box)return;
+  const batchBtn=document.getElementById('projBatchBtn');
+  if(batchBtn)batchBtn.textContent=batchMode?'退出批量':'批量';
+  const list=projects.filter(p=>!p.deleted&&p.status===projectTab)
+    .sort((x,y)=>(x.sortOrder??0)-(y.sortOrder??0));
+  const batchBar=batchMode?`<div class="proj-batch-bar">
+      <span style="font-size:12px;color:var(--text-tertiary);align-self:center">已选 ${selectedProjects.size} 项</span>
+      <button class="btn btn-sm" onclick="batchArchiveProjects()">批量归档</button>
+      <button class="btn btn-sm" onclick="batchMoveTodos()">批量移动待办</button>
+    </div>`:'';
   if(!list.length){
-    box.innerHTML='<div class="empty-state" style="padding:32px 20px">暂无'+(projectTab==='active'?'进行中':'已归档')+'项目<br><span style="font-size:12px">点模块右上角「+ 新建项目」开始聚拢待办</span></div>';
+    box.innerHTML='<div class="empty-state" style="padding:32px 20px">暂无'+(projectTab==='active'?'进行中':'已归档')+'项目<br><span style="font-size:12px">点模块右上角「+ 新建项目」开始聚拢待办</span></div>'+batchBar;
     return;
   }
-  box.innerHTML=list.map(p=>{
+  box.innerHTML=list.map((p,idx)=>{
     const st=projectStats(p.id), open=expandedProject===p.id, c=safeColor(p.color);
     const items=todos.filter(t=>t.projectId===p.id&&!t.deleted);
     const meta=['剩余 '+st.remaining+' 项'];
     if(st.soon)meta.push('最近截止 '+fmtDate(st.soon));
     if(st.loops)meta.push('循环 '+st.loops+' 项');
-    if(st.target)meta.push('目标 '+fmtDate(st.target));
+    if(st.target)meta.push('<span class="'+(st.overdue?'proj-overdue':'')+'">目标 '+fmtDate(st.target)+(st.overdue?' · 已逾期':'')+'</span>');
+    const desc=p.description?`<div class="proj-desc">${esc(p.description)}</div>`:'';
+    const chk=batchMode?`<input type="checkbox" class="proj-checkbox" ${selectedProjects.has(p.id)?'checked':''} onclick="event.stopPropagation();toggleProjSelect('${p.id}')">`:'';
+    const iconBtns=batchMode?'':`<button class="proj-icon-btn" title="编辑项目" onclick="event.stopPropagation();openEditProject('${p.id}')">&#9998;</button><button class="proj-icon-btn" title="删除项目" onclick="event.stopPropagation();deleteProject('${p.id}')">&#10005;</button>`;
     return `<div class="proj-card">
       <div class="proj-head" onclick="toggleProjectExpand('${p.id}')">
-        <span class="proj-name" style="border-left-color:${c}">${esc(p.name)}</span>
-        <span class="proj-count">${st.done} / ${st.total}</span>
+        <span class="proj-name" style="border-left-color:${c}">${chk}${esc(p.name)}</span>
+        <span style="display:flex;align-items:center;gap:6px"><span class="proj-count">${st.done} / ${st.total}</span>${iconBtns}</span>
       </div>
       <div class="progress-track"><div class="progress-fill" style="width:${st.pct}%;background:${c}"></div></div>
       <div class="proj-meta"><span>${meta.join(' · ')}</span><span>${st.pct}%</span></div>
       ${open?`<div class="proj-todos">
+        ${desc}
         ${items.length?items.map(t=>`<div class="proj-todo ${t.status==='done'?'done':''}" onclick="toggleTodoFromProject('${t.id}')">
           <span class="todo-dot ${t.status==='done'?'checked':''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></span>
           <span class="proj-todo-title">${esc(t.title)}</span>
           ${t.dueDate?`<span class="proj-todo-date">${fmtDate(t.dueDate)}</span>`:''}
-        </div>`).join(''):'<div class="empty-state" style="padding:14px">这个项目还没有待办，在速记里输入 # 归属它</div>'}
-      </div>
-      <div class="proj-actions">
-        ${p.status==='active'?`<button class="btn btn-sm" onclick="archiveProject('${p.id}')">归档项目</button>`:`<button class="btn btn-sm" onclick="restoreProject('${p.id}')">恢复为进行中</button>`}
+        </div>`).join(''):'<div class="empty-state" style="padding:14px">这个项目还没有待办，点下方「+ 加待办」或速记里输入 # 归属它</div>'}
+        <button class="btn btn-sm" style="margin-top:8px" onclick="event.stopPropagation();addTodoToProject('${p.id}')">+ 加待办</button>
+      </div>`:(desc||'')}
+      ${(open&&!batchMode)?`<div class="proj-actions">
+        <button class="btn btn-sm" onclick="moveProject('${p.id}',-1)" title="上移" ${idx===0?'disabled':''}>&#8593; 上移</button>
+        <button class="btn btn-sm" onclick="moveProject('${p.id}',1)" title="下移" ${idx===list.length-1?'disabled':''}>&#8595; 下移</button>
+        ${p.status==='active'?`<button class="btn btn-sm" onclick="archiveProject('${p.id}')">归档</button>`:`<button class="btn btn-sm" onclick="restoreProject('${p.id}')">恢复</button>`}
         <span style="margin-left:auto;font-size:11px;color:var(--text-tertiary);align-self:center">点标题收起</span>
       </div>`:''}
     </div>`;
-  }).join('');
+  }).join('')+batchBar;
 }
 function toggleTodoFromProject(id){toggleDone(id);renderProjectModal();}
 function archiveProject(id){
   const p=projects.find(x=>x.id===id);if(!p)return;
   p.status='archived';p.updatedAt=new Date().toISOString();
-  expandedProject=null;saveProjects();renderProjectModal();showToast('已归档「'+p.name+'」');
+  expandedProject=null;saveProjects();render();showToast('已归档「'+p.name+'」');
 }
 function restoreProject(id){
   const p=projects.find(x=>x.id===id);if(!p)return;
   p.status='active';p.updatedAt=new Date().toISOString();
-  saveProjects();renderProjectModal();showToast('已恢复「'+p.name+'」');
+  projectTab='active';expandedProject=null;saveProjects();render();showToast('已恢复「'+p.name+'」');
+}
+//----- v2.5.2 项目管理增强 -----
+function moveProject(id,dir){
+  const list=projects.filter(p=>!p.deleted&&p.status===projectTab).sort((a,b)=>(a.sortOrder??0)-(b.sortOrder??0));
+  const idx=list.findIndex(p=>p.id===id), j=idx+dir;
+  if(idx<0||j<0||j>=list.length)return;
+  const a=list[idx], b=list[j];
+  // 同时交换 sortOrder 与 projects 数组位置，保持数据一致
+  const tmp=a.sortOrder; a.sortOrder=b.sortOrder; b.sortOrder=tmp;
+  const ia=projects.findIndex(p=>p.id===a.id), ib=projects.findIndex(p=>p.id===b.id);
+  const t=projects[ia]; projects[ia]=projects[ib]; projects[ib]=t;
+  const now=new Date().toISOString(); a.updatedAt=now; b.updatedAt=now;
+  saveProjects();renderProjectModal();
+}
+function toggleBatchMode(){
+  batchMode=!batchMode;
+  selectedProjects=new Set();
+  const btn=document.getElementById('projBatchBtn');
+  if(btn)btn.textContent=batchMode?'退出批量':'批量';
+  renderProjectModal();
+}
+function toggleProjSelect(id){
+  if(selectedProjects.has(id))selectedProjects.delete(id);else selectedProjects.add(id);
+  renderProjectModal();
+}
+function batchArchiveProjects(){
+  if(!selectedProjects.size){showToast('请先勾选项目');return;}
+  const n=selectedProjects.size;
+  showConfirm('批量归档','将归档选中的 '+n+' 个项目，其下待办仍保留。',()=>{
+    const now=new Date().toISOString();
+    projects.forEach(p=>{if(selectedProjects.has(p.id)){p.status='archived';p.updatedAt=now;}});
+    saveProjects();batchMode=false;selectedProjects=new Set();expandedProject=null;render();
+    showToast('已归档 '+n+' 个项目');
+  });
+}
+function batchMoveTodos(){
+  if(!selectedProjects.size){showToast('请先勾选项目');return;}
+  const targetOpts=projects.filter(p=>!p.deleted&&!selectedProjects.has(p.id))
+    .map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if(!targetOpts){showToast('没有其他项目可移动');return;}
+  document.getElementById('confirmTitle').textContent='批量移动待办';
+  document.getElementById('confirmMsg').innerHTML='<div style="font-size:13px;margin-bottom:10px;color:var(--text-secondary)">将选中项目的全部待办移动到：</div><select class="form-select" id="batchTargetProject" style="font-size:16px">'+targetOpts+'</select>';
+  document.getElementById('confirmOk').style.display='';
+  document.getElementById('confirmOk').textContent='移动';
+  document.getElementById('confirmOk').onclick=()=>{
+    const target=document.getElementById('batchTargetProject').value;
+    const now=new Date().toISOString();
+    let cnt=0;
+    todos.forEach(t=>{if(selectedProjects.has(t.projectId)&&!t.deleted){t.projectId=target;t.updatedAt=now;cnt++;}});
+    saveData();saveProjects();batchMode=false;selectedProjects=new Set();closeConfirm();render();
+    showToast('已移动 '+cnt+' 条待办');
+  };
+  document.getElementById('confirmModal').classList.add('show');
+}
+function addTodoToProject(pid){
+  const p=projects.find(x=>x.id===pid);if(!p)return;
+  document.getElementById('confirmTitle').textContent='加待办到「'+p.name+'」';
+  document.getElementById('confirmMsg').innerHTML='<div class="form-group"><label class="form-label">待办内容</label><input type="text" class="form-input" id="projTodoTitle" placeholder="输入待办内容" style="font-size:16px"></div>';
+  document.getElementById('confirmOk').style.display='';
+  document.getElementById('confirmOk').textContent='添加';
+  document.getElementById('confirmOk').onclick=()=>{
+    const title=document.getElementById('projTodoTitle').value.trim();
+    if(!title){showToast('请输入待办内容');return;}
+    const now=new Date().toISOString();
+    todos.unshift({id:genId(),title:title,dueDate:'',priority:'',status:'active',zone:'',projectId:pid,recurring:null,progress:[],sortOrder:0-Date.now(),createdAt:getToday(),updatedAt:now,isSample:false});
+    saveData();closeConfirm();render();showToast('已加入「'+p.name+'」');
+  };
+  document.getElementById('confirmModal').classList.add('show');
+  setTimeout(()=>{const el=document.getElementById('projTodoTitle');if(el)el.focus();},50);
 }
 function openNewProject(){
+  editingProjectId='';
   closeDropdown();
   npColor=PROJECT_COLORS[0];
+  document.getElementById('projectEditorTitle').textContent='新建项目';
   document.getElementById('npName').value='';
   document.getElementById('npDate').value='';
+  document.getElementById('npDesc').value='';
+  document.getElementById('npDeleteBtn').style.display='none';
+  document.getElementById('npColors').innerHTML=PROJECT_COLORS.map(c=>`<span class="color-dot ${c===npColor?'selected':''}" style="background:${c}" onclick="pickProjectColor('${c}')"></span>`).join('');
+  document.getElementById('newProjectModal').classList.add('show');
+  setTimeout(()=>document.getElementById('npName').focus(),50);
+}
+function openEditProject(pid){
+  const p=projects.find(x=>x.id===pid);if(!p||p.deleted)return;
+  editingProjectId=pid;
+  closeDropdown();
+  npColor=safeColor(p.color);
+  document.getElementById('projectEditorTitle').textContent='编辑项目';
+  document.getElementById('npName').value=p.name||'';
+  document.getElementById('npDate').value=p.targetDate||'';
+  document.getElementById('npDesc').value=p.description||'';
+  document.getElementById('npDeleteBtn').style.display='';
   document.getElementById('npColors').innerHTML=PROJECT_COLORS.map(c=>`<span class="color-dot ${c===npColor?'selected':''}" style="background:${c}" onclick="pickProjectColor('${c}')"></span>`).join('');
   document.getElementById('newProjectModal').classList.add('show');
   setTimeout(()=>document.getElementById('npName').focus(),50);
@@ -1743,15 +1879,42 @@ function pickProjectColor(c){
   npColor=c;
   document.querySelectorAll('#npColors .color-dot').forEach(el=>el.classList.toggle('selected',(el.getAttribute('style')||'').indexOf(c)>=0));
 }
-function closeNewProject(){document.getElementById('newProjectModal').classList.remove('show');}
-function createProject(){
-  const name=document.getElementById('npName').value.trim();
+function closeNewProject(){document.getElementById('newProjectModal').classList.remove('show');editingProjectId='';}
+function saveProject(){
+  let name=document.getElementById('npName').value.trim();
   if(!name){showToast('请输入项目名称');return;}
+  if(name.length>40){showToast('项目名称不超过 40 个字');return;}
+  const dup=projects.some(p=>!p.deleted&&p.id!==editingProjectId&&p.name.trim()===name);
+  if(dup){showToast('已存在同名项目');return;}
+  const desc=document.getElementById('npDesc').value.trim();
+  const date=document.getElementById('npDate').value||'';
   const now=new Date().toISOString();
-  projects.push({id:'p_'+genId(),name:name,color:safeColor(npColor),status:'active',targetDate:document.getElementById('npDate').value||'',createdAt:getToday(),updatedAt:now,deleted:false});
-  saveProjects();closeNewProject();projectTab='active';expandedProject=null;
-  renderProjectModal();renderSmartPreview();
-  showToast('已创建项目「'+name+'」');
+  if(editingProjectId){
+    const p=projects.find(x=>x.id===editingProjectId);
+    if(!p){showToast('项目不存在');return;}
+    p.name=name;p.targetDate=date;p.description=desc;p.color=safeColor(npColor);p.updatedAt=now;
+    showToast('已更新项目「'+name+'」');
+  }else{
+    const maxOrder=projects.reduce((m,p)=>Math.max(m,p.sortOrder??0),-1);
+    projects.push({id:'p_'+genId(),name:name,color:safeColor(npColor),status:'active',targetDate:date,description:desc,sortOrder:maxOrder+1,createdAt:getToday(),updatedAt:now,deleted:false});
+    projectTab='active';
+    showToast('已创建项目「'+name+'」');
+  }
+  saveProjects();closeNewProject();render();
+}
+// 兼容旧调用（测试脚本/旧代码）：createProject 等价 saveProject
+function createProject(){saveProject();}
+function deleteProject(pid){
+  const p=projects.find(x=>x.id===pid);if(!p)return;
+  const cnt=todos.filter(t=>t.projectId===pid&&!t.deleted).length;
+  showConfirm('删除项目','将删除「'+p.name+'」'+(cnt?'，其下 '+cnt+' 条待办会变为「无项目」（不会被删除）':'')+'。',()=>{
+    const now=new Date().toISOString();
+    p.deleted=true;p.updatedAt=now;
+    todos.forEach(t=>{if(t.projectId===pid&&!t.deleted){t.projectId='';t.updatedAt=now;}});
+    if(expandedProject===pid)expandedProject=null;
+    saveData();saveProjects();closeNewProject();render();
+    showToast('已删除项目「'+p.name+'」');
+  });
 }
 
 //===== 分区管理 =====
@@ -2072,7 +2235,7 @@ function openEdit(id){
   zoneSelect.innerHTML='<option value="">未分类</option>'+zones.map(z=>`<option value="${z.id}">${esc(z.name)}</option>`).join('');
   zoneSelect.value=item.zone||'';
   const projSelect=document.getElementById('editProject');
-  projSelect.innerHTML='<option value="">无项目</option>'+projects.filter(p=>!p.deleted&&p.status==='active').map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  projSelect.innerHTML='<option value="">无项目</option>'+projects.filter(p=>!p.deleted).map(p=>`<option value="${p.id}">${esc(p.name)}${p.status==='archived'?'（已归档）':''}</option>`).join('');
   projSelect.value=item.projectId||'';
   document.getElementById('editNote').value=item.note||'';
   const r=item.recurring||null;
