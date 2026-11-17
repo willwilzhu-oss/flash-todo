@@ -1481,11 +1481,9 @@ function nextRecurringDate(r){
     return today;
   }
   if(r.type==='monthly'){
+    // C 方案：基准日固定为当月那一天，不跨到下月
     const day=Math.min(Math.max(r.dayOfMonth||1,1),28);
-    const thisDate=p[0]+'-'+String(p[1]).padStart(2,'0')+'-'+String(day).padStart(2,'0');
-    if(thisDate>=today)return thisDate;
-    const d=new Date(p[0],p[1],1);
-    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(day).padStart(2,'0');
+    return p[0]+'-'+String(p[1]).padStart(2,'0')+'-'+String(day).padStart(2,'0');
   }
   return '';
 }
@@ -2504,11 +2502,10 @@ function checkBackupTip(){
 function recurringCandidateDates(parent,today){
   const r=parent.recurring, out=[], p=today.split('-').map(Number);
   if(r.type==='monthly'){
+    // C 方案：只生成当前月份的循环任务，不再提前生成下月
     const day=Math.min(Math.max(r.dayOfMonth||1,1),28);
-    for(let k=0;k<2;k++){
-      const d=new Date(p[0],p[1]-1+k,1);
-      out.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(day).padStart(2,'0'));
-    }
+    const d=new Date(p[0],p[1]-1,1);
+    out.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(day).padStart(2,'0'));
   }else if(r.type==='weekly'){
     const target=r.dayOfWeek??1;
     for(let k=0;k<14;k++){
@@ -2522,7 +2519,24 @@ function recurringCandidateDates(parent,today){
 }
 function generateRecurringTasks(){
   const today=getToday();
+  const monthPrefix=today.slice(0,7); // 当前月份 YYYY-MM
   let generated=false;
+  const now=new Date().toISOString();
+  // C 方案：清理「每月循环」历史提前生成的未来月份实例（只保留当月）
+  todos.forEach(inst=>{
+    if(inst.deleted||!inst.recurringParentId||!inst.dueDate)return;
+    if(inst.dueDate.slice(0,7)<=monthPrefix)return; // 当月或过去的不动
+    const parent=todos.find(p=>p.id===inst.recurringParentId);
+    if(parent&&!parent.deleted&&parent.recurring&&parent.recurring.type==='monthly'){
+      inst.deleted=true; inst.updatedAt=now; generated=true;
+    }
+  });
+  // C 方案：规整「每月循环」父任务基准日到当月（避免父任务停留在下月）
+  todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId&&t.recurring.type==='monthly').forEach(parent=>{
+    const day=Math.min(Math.max(parent.recurring.dayOfMonth||1,1),28);
+    const thisMonthDate=monthPrefix+'-'+String(day).padStart(2,'0');
+    if(parent.dueDate!==thisMonthDate){parent.dueDate=thisMonthDate;parent.updatedAt=now;generated=true;}
+  });
   todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId).forEach(parent=>{
     recurringCandidateDates(parent,today).forEach(instanceDate=>{
       if(parent.dueDate===instanceDate)return;
@@ -2537,7 +2551,7 @@ function generateRecurringTasks(){
         priority:parent.priority,status:'active',zone:parent.zone,
         projectId:parent.projectId||'',note:parent.note||'',progress:[],
         pinned:false,recurring:null,recurringParentId:parent.id,
-        sortOrder:0-Date.now(),createdAt:getToday(),updatedAt:new Date().toISOString(),isSample:false
+        sortOrder:0-Date.now(),createdAt:getToday(),updatedAt:now,isSample:false
       });
       generated=true;
     });
