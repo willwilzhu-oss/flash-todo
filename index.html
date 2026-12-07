@@ -2535,7 +2535,12 @@ function generateRecurringTasks(){
   todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId&&t.recurring.type==='monthly').forEach(parent=>{
     const day=Math.min(Math.max(parent.recurring.dayOfMonth||1,1),28);
     const thisMonthDate=monthPrefix+'-'+String(day).padStart(2,'0');
-    if(parent.dueDate!==thisMonthDate){parent.dueDate=thisMonthDate;parent.updatedAt=now;generated=true;}
+    if(parent.dueDate!==thisMonthDate){
+      // 基准日跨月变化 = 进入新的一期：若父任务已完成则重新激活，否则跨月后循环会断裂
+      parent.dueDate=thisMonthDate;
+      if(parent.status==='done'){parent.status='active';parent.doneAt=null;}
+      parent.updatedAt=now;generated=true;
+    }
   });
   todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId).forEach(parent=>{
     recurringCandidateDates(parent,today).forEach(instanceDate=>{
