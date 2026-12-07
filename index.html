@@ -2547,6 +2547,14 @@ function generateRecurringTasks(){
       if(!doneMonth||doneMonth<monthPrefix){parent.status='active';parent.doneAt=null;parent.updatedAt=now;generated=true;}
     }
   });
+  // 项目归属同步：父任务标记项目后，其已有循环实例也归到同一项目下
+  // （解决"先建循环任务、后标记项目"时旧实例不追溯的时序问题）
+  todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId&&t.projectId).forEach(parent=>{
+    todos.forEach(inst=>{
+      if(inst.deleted||inst.recurringParentId!==parent.id)return;
+      if(inst.projectId!==parent.projectId){inst.projectId=parent.projectId;inst.updatedAt=now;generated=true;}
+    });
+  });
   todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId).forEach(parent=>{
     recurringCandidateDates(parent,today).forEach(instanceDate=>{
       if(parent.dueDate===instanceDate)return;
