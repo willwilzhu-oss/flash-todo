@@ -2535,11 +2535,16 @@ function generateRecurringTasks(){
   todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId&&t.recurring.type==='monthly').forEach(parent=>{
     const day=Math.min(Math.max(parent.recurring.dayOfMonth||1,1),28);
     const thisMonthDate=monthPrefix+'-'+String(day).padStart(2,'0');
+    // 基准日跨月变化 = 进入新的一期：若父任务已完成则重新激活，否则跨月后循环会断裂
     if(parent.dueDate!==thisMonthDate){
-      // 基准日跨月变化 = 进入新的一期：若父任务已完成则重新激活，否则跨月后循环会断裂
       parent.dueDate=thisMonthDate;
       if(parent.status==='done'){parent.status='active';parent.doneAt=null;}
       parent.updatedAt=now;generated=true;
+    }else if(parent.status==='done'){
+      // 兜底：基准日本就停在当月（v2.5.3 时期已规整过），但完成时间在更早月份，
+      // 说明是上一期遗留的 done，需重新激活当月这一期，否则本月循环不会回来。
+      const doneMonth=parent.doneAt?parent.doneAt.slice(0,7):'';
+      if(!doneMonth||doneMonth<monthPrefix){parent.status='active';parent.doneAt=null;parent.updatedAt=now;generated=true;}
     }
   });
   todos.filter(t=>!t.deleted&&t.recurring&&!t.recurringParentId).forEach(parent=>{
