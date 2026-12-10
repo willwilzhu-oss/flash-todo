@@ -1113,6 +1113,8 @@ async function pullFromCloud(){
   if(!syncConfig || !syncConfig.token){showToast('请先配置同步');return;}
   isSyncing = true; updateSyncUI();
   try{
+    // 无论拉取成功与否，本次拉取完成后都放行自动推送（用户手动点"从云端拉取"也走这里）
+    setTimeout(()=>{pullGateOpen = true;}, 0);
     if(!syncConfig.gistId){
       // 没有 Gist ID，先推送创建
       await pushToCloud();
@@ -1187,8 +1189,11 @@ function mergeTodos(local, remote){
 }
 
 let pushTimer = null;
+// v2.5.7：首次云端拉取完成前禁止自动推送，防止"过期本地数据+新时间戳"覆盖云端完成状态
+let pullGateOpen = false;
 function debouncedPush(){
   if(!syncConfig || !syncConfig.token) return;
+  if(!pullGateOpen) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(()=>pushToCloud(), 2000);
 }
@@ -2840,10 +2845,13 @@ function checkReminder(){
 function startReminderTimer(){setInterval(checkReminder,60000);setTimeout(checkReminder,1500);}
 
 //===== 初始化 =====
-loadData();loadSyncConfig();detectDataLoss();generateRecurringTasks();applyZoneTheme(currentZone);renderZones();renderFlashZoneChips();renderFlashDateChips();renderFlashPriorityChips();renderSmartPreview();startReminderTimer();render();
-
-// 打开时自动拉取
-if(syncConfig&&syncConfig.token){setTimeout(()=>pullFromCloud(),800);}
+loadData();loadSyncConfig();detectDataLoss();applyZoneTheme(currentZone);renderZones();renderFlashZoneChips();renderFlashDateChips();renderFlashPriorityChips();renderSmartPreview();startReminderTimer();render();
+// v2.5.7：循环生成/推送延后到首次云端拉取之后，避免"过期本地数据+新时间戳"覆盖云端完成状态
+if(syncConfig&&syncConfig.token){
+  setTimeout(()=>{pullFromCloud().finally(()=>generateRecurringTasks());},800);
+}else{
+  setTimeout(()=>generateRecurringTasks(),800);
+}
 
 const flashInput=document.getElementById('flashInput');
 flashInput.addEventListener('keydown',handleFlashKey);
@@ -2862,9 +2870,9 @@ if(window.innerWidth>768)flashInput.focus();
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeNewProject();}});
 
-// 页面切回时自动同步
+// 页面切回时自动同步（先拉取，拉取完成后才允许循环生成，防止过期数据盖新时间戳）
 document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden&&syncConfig&&syncConfig.token)pullFromCloud();
+  if(!document.hidden&&syncConfig&&syncConfig.token)pullFromCloud().finally(()=>generateRecurringTasks());
   checkReminder();
 });
 </script>
